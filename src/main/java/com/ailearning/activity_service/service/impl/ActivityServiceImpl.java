@@ -53,6 +53,29 @@ public class ActivityServiceImpl implements ActivityService {
                 return str.length() <= maxLen ? str : str.substring(0, maxLen);
         }
 
+        private static String normalizeCreatedByRole(String rawRole, String fallback) {
+                if (rawRole == null || rawRole.isBlank()) {
+                        return fallback;
+                }
+                return rawRole.trim().toUpperCase();
+        }
+
+        private static boolean isCreatorActivity(ActivityListResponse activity) {
+                if (activity == null || activity.status() != ActivityStatus.PUBLISHED) {
+                        return false;
+                }
+                if ("STUDENT".equalsIgnoreCase(activity.createdByRole())) {
+                        return false;
+                }
+                // Exclude legacy student AI-generated activities stored before createdByRole tracking existed
+                if (activity.createdByRole() == null
+                                && activity.description() != null
+                                && activity.description().startsWith("AI-generated ")) {
+                        return false;
+                }
+                return true;
+        }
+
         private GradeLevel parseGradeLevel(Object raw, GradeLevel fallback) {
                 if (raw == null) return fallback;
                 String norm = raw.toString().trim().toUpperCase().replace(" ", "_").replace("-", "_");
@@ -265,8 +288,11 @@ public class ActivityServiceImpl implements ActivityService {
                         case APPLICATION_BASED -> "ApplicationBased";
                 };
 
-                boolean shouldSaveToModule = request.getModuleId() != null
-                                && (request.getSaveToModule() == null || Boolean.TRUE.equals(request.getSaveToModule()));
+                String requesterRole = normalizeCreatedByRole(request.getCreatedByRole(), "CONTENT_CREATOR");
+                boolean isStudentRequest = "STUDENT".equalsIgnoreCase(requesterRole);
+                boolean shouldSaveToModule = !isStudentRequest
+                                && request.getModuleId() != null
+                                && Boolean.TRUE.equals(request.getSaveToModule());
 
                 // 3. Check Redis Cache
                 String cacheKey = String.format("activity:gen:v2:%s:%s:%s:%s:%d:%s",
@@ -283,7 +309,7 @@ public class ActivityServiceImpl implements ActivityService {
                                 log.info("Redis cache HIT for key: {}", cacheKey);
                                 ActivityGenerationResponse cachedResp = objectMapper.readValue(cachedJson, ActivityGenerationResponse.class);
                                 if (shouldSaveToModule) {
-                                        persistGeneratedActivityToModule(request.getModuleId(), cachedResp);
+                                        persistGeneratedActivityToModule(request.getModuleId(), cachedResp, requesterRole);
                                 }
                                 return cachedResp;
                         } catch (Exception e) {
@@ -641,17 +667,20 @@ public class ActivityServiceImpl implements ActivityService {
                         log.warn("Failed to write activity to Redis cache: {}", e.getMessage());
                 }
 
-                // 7. Persist generated activity under moduleId so Student UI immediately sees it inside the Course & Module
+                // 7. Persist generated activity under moduleId only for explicit Content Creator saveToModule requests
                 if (shouldSaveToModule) {
-                        persistGeneratedActivityToModule(request.getModuleId(), response);
+                        persistGeneratedActivityToModule(request.getModuleId(), response, requesterRole);
                 }
 
                 return response;
         }
 
         @Transactional
-        protected void persistGeneratedActivityToModule(Long moduleId, ActivityGenerationResponse genResp) {
+        protected void persistGeneratedActivityToModule(Long moduleId, ActivityGenerationResponse genResp, String createdByRole) {
                 if (moduleId == null || genResp == null || genResp.getQuestions() == null || genResp.getQuestions().isEmpty()) {
+                        return;
+                }
+                if ("STUDENT".equalsIgnoreCase(createdByRole)) {
                         return;
                 }
                 try {
@@ -682,6 +711,7 @@ public class ActivityServiceImpl implements ActivityService {
                                         .timeLimitMinutes(genResp.getTimeLimitMinutes())
                                         .totalMarks(genResp.getTotalMarks() != null ? genResp.getTotalMarks() : genResp.getQuestions().size() * 2)
                                         .status(ActivityStatus.PUBLISHED)
+                                        .createdByRole(normalizeCreatedByRole(createdByRole, "CONTENT_CREATOR"))
                                         .build();
 
                         int qOrder = 1;
@@ -1042,9 +1072,14 @@ public class ActivityServiceImpl implements ActivityService {
         public ActivitySubmissionResponse submitActivity(
                         ActivitySubmissionRequest request) {
 
+                Long resolvedStudentId = request.getStudentId() != null ? request.getStudentId() : 1L;
+                ActivitySource resolvedSource = request.getSource() != null
+                                ? request.getSource()
+                                : (request.getGeneratedActivity() != null ? ActivitySource.AI : ActivitySource.MANUAL);
+
                 StudentActivityAttempt attempt = StudentActivityAttempt.builder()
-                                .studentId(1L)
-                                .source(ActivitySource.AI)
+                                .studentId(resolvedStudentId)
+                                .source(resolvedSource)
                                 .activityId(request.getActivityId())
                                 .startedAt(LocalDateTime.now())
                                 .submittedAt(LocalDateTime.now())
@@ -1182,6 +1217,7 @@ public class ActivityServiceImpl implements ActivityService {
                                 .timeLimitMinutes(timeLimit)
                                 .totalMarks(0)
                                 .status(request.status() != null ? request.status() : ActivityStatus.PUBLISHED)
+                                .createdByRole(normalizeCreatedByRole(request.createdByRole(), "CONTENT_CREATOR"))
                                 .build();
 
                 int totalMarks = 0;
@@ -1315,7 +1351,7 @@ public class ActivityServiceImpl implements ActivityService {
 
         @Override
         public List<ActivityListResponse> getAllActivities(Long moduleId) {
-                String cacheKey = (moduleId != null) ? "activity:module:" + moduleId : "activity:all";
+                String cacheKey = (moduleId != null) ? "activity:v2:module:" + moduleId : "activity:v2:all";
                 String cached = redisCacheService.get(cacheKey);
                 if (cached != null) {
                         try {
@@ -1330,6 +1366,9 @@ public class ActivityServiceImpl implements ActivityService {
                                 : activityRepository.findAll();
 
                 List<ActivityListResponse> result = activities.stream()
+                                .sorted(Comparator
+                                                .comparing(Activity::getDisplayOrder, Comparator.nullsLast(Comparator.naturalOrder()))
+                                                .thenComparing(Activity::getActivityId, Comparator.nullsLast(Comparator.naturalOrder())))
                                 .map(activity -> new ActivityListResponse(
                                                 activity.getActivityId(),
                                                 activity.getModuleId(),
@@ -1341,7 +1380,8 @@ public class ActivityServiceImpl implements ActivityService {
                                                 activity.getDifficulty(),
                                                 activity.getTimeLimitMinutes(),
                                                 activity.getTotalMarks(),
-                                                activity.getStatus()))
+                                                activity.getStatus(),
+                                                activity.getCreatedByRole()))
                                 .toList();
 
                 try {
@@ -1354,6 +1394,17 @@ public class ActivityServiceImpl implements ActivityService {
         }
 
         @Override
+        public List<ActivityListResponse> getAllActivities(Long moduleId, Boolean creatorOnly) {
+                List<ActivityListResponse> list = getAllActivities(moduleId);
+                if (!Boolean.TRUE.equals(creatorOnly)) {
+                        return list;
+                }
+                return list.stream()
+                                .filter(ActivityServiceImpl::isCreatorActivity)
+                                .toList();
+        }
+
+        @Override
         public List<ActivityListResponse> getAllActivities() {
                 return getAllActivities(null);
         }
@@ -1361,7 +1412,7 @@ public class ActivityServiceImpl implements ActivityService {
         @Override
         @Transactional(readOnly = true)
         public ActivityDetailResponse getActivityById(Long activityId) {
-                String cacheKey = "activity:id:" + activityId;
+                String cacheKey = "activity:v2:id:" + activityId;
                 String cached = redisCacheService.get(cacheKey);
                 if (cached != null) {
                         try {
@@ -1483,6 +1534,7 @@ public class ActivityServiceImpl implements ActivityService {
                                 activity.getTimeLimitMinutes(),
                                 activity.getTotalMarks(),
                                 activity.getStatus(),
+                                activity.getCreatedByRole(),
                                 questions);
 
                 try {
@@ -1515,6 +1567,11 @@ public class ActivityServiceImpl implements ActivityService {
                                 ? 10
                                 : request.timeLimitMinutes());
                 activity.setStatus(request.status());
+                if (request.createdByRole() != null && !request.createdByRole().isBlank()) {
+                        activity.setCreatedByRole(normalizeCreatedByRole(request.createdByRole(), "CONTENT_CREATOR"));
+                } else if (activity.getCreatedByRole() == null || activity.getCreatedByRole().isBlank()) {
+                        activity.setCreatedByRole("CONTENT_CREATOR");
+                }
 
                 activity.getQuestions().clear();
 
@@ -1758,13 +1815,17 @@ public class ActivityServiceImpl implements ActivityService {
 
         private void evictActivityCaches(Long moduleId, Long activityId) {
                 redisCacheService.delete("activity:all");
+                redisCacheService.delete("activity:v2:all");
                 if (activityId != null) {
                         redisCacheService.delete("activity:id:" + activityId);
+                        redisCacheService.delete("activity:v2:id:" + activityId);
                 }
                 if (moduleId != null) {
                         redisCacheService.delete("activity:module:" + moduleId);
+                        redisCacheService.delete("activity:v2:module:" + moduleId);
                 }
                 redisCacheService.deletePattern("activity:module:*");
+                redisCacheService.deletePattern("activity:v2:module:*");
         }
 
 }

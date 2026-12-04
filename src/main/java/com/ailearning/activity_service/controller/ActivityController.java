@@ -80,10 +80,11 @@ public class ActivityController {
 
     @GetMapping
     public ResponseEntity<List<ActivityListResponse>> getAllActivities(
-            @RequestParam(required = false) Long moduleId) {
+            @RequestParam(required = false) Long moduleId,
+            @RequestParam(required = false) Boolean creatorOnly) {
 
         return ResponseEntity.ok(
-                activityService.getAllActivities(moduleId)
+                activityService.getAllActivities(moduleId, creatorOnly)
         );
     }
 

@@ -31,4 +31,6 @@ public class ActivityGenerationRequest {
     private String lessonContent;
 
     private Boolean saveToModule;
+
+    private String createdByRole;
 }
