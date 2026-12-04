@@ -60,6 +60,9 @@ public class Activity {
     @Column(nullable = false)
     private ActivityStatus status;
 
+    @Column(name = "created_by_role", length = 30)
+    private String createdByRole;
+
     @CreationTimestamp
     @Column(updatable = false)
     private LocalDateTime createdAt;

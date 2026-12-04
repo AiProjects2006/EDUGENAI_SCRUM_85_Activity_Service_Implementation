@@ -27,6 +27,8 @@ public interface ActivityService {
 
     List<ActivityListResponse> getAllActivities(Long moduleId);
 
+    List<ActivityListResponse> getAllActivities(Long moduleId, Boolean creatorOnly);
+
 
     ActivityDetailResponse getActivityById(Long activityId);
 
