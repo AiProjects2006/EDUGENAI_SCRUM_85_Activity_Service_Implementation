@@ -19,5 +19,6 @@ public record ActivityDetailResponse(
         Integer timeLimitMinutes,
         Integer totalMarks,
         ActivityStatus status,
+        String createdByRole,
         List<QuestionDetailResponse> questions
 ) {}

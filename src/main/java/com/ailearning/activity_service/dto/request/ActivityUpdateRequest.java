@@ -42,5 +42,7 @@ public record ActivityUpdateRequest(
 
         @NotEmpty(message = "At least one question is required")
         @Valid
-        List<QuestionCreateRequest> questions
+        List<QuestionCreateRequest> questions,
+
+        String createdByRole
 ) {}

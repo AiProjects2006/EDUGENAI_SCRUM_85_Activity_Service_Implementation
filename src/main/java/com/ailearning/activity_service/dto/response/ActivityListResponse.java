@@ -16,5 +16,6 @@ public record ActivityListResponse(
         DifficultyLevel difficulty,
         Integer timeLimitMinutes,
         Integer totalMarks,
-        ActivityStatus status
+        ActivityStatus status,
+        String createdByRole
 ) {}
