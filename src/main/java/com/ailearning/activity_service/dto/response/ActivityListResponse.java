@@ -10,6 +10,7 @@ public record ActivityListResponse(
         Long moduleId,
         GradeLevel gradeLevel,
         Integer displayOrder,
+        Integer stageNumber,
         String title,
         String description,
         ActivityType activityType,
