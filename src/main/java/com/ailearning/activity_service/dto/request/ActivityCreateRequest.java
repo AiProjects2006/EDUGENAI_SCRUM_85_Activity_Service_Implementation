@@ -21,6 +21,10 @@ public record ActivityCreateRequest(
         @Positive(message = "Display order must be positive")
         Integer displayOrder,
 
+        @Min(value = 1, message = "Stage number must be between 1 and 5")
+        @Max(value = 5, message = "Stage number must be between 1 and 5")
+        Integer stageNumber,
+
         @NotBlank(message = "Title is required")
         @Size(max = 150, message = "Title must not exceed 150 characters")
         String title,

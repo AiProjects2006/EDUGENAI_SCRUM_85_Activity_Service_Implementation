@@ -37,6 +37,9 @@ public class Activity {
     @Column(nullable = false)
     private Integer displayOrder;
 
+    @Column(name = "stage_number")
+    private Integer stageNumber;
+
     @Column(nullable = false, length = 150)
     private String title;
 

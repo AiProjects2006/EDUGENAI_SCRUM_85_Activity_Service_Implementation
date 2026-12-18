@@ -76,6 +76,23 @@ public class ActivityServiceImpl implements ActivityService {
                 return true;
         }
 
+        private static final java.util.regex.Pattern STAGE_TAG_PATTERN =
+                        java.util.regex.Pattern.compile("\\[?\\s*stage\\s*([1-5])\\s*]?", java.util.regex.Pattern.CASE_INSENSITIVE);
+
+        private static Integer resolveStageNumber(Integer requestedStage, String title, String description) {
+                if (requestedStage != null && requestedStage >= 1 && requestedStage <= 5) {
+                        return requestedStage;
+                }
+                String combined = ((title != null ? title : "") + " " + (description != null ? description : "")).trim();
+                if (!combined.isEmpty()) {
+                        java.util.regex.Matcher matcher = STAGE_TAG_PATTERN.matcher(combined);
+                        if (matcher.find()) {
+                                return Integer.valueOf(matcher.group(1));
+                        }
+                }
+                return null;
+        }
+
         private GradeLevel parseGradeLevel(Object raw, GradeLevel fallback) {
                 if (raw == null) return fallback;
                 String norm = raw.toString().trim().toUpperCase().replace(" ", "_").replace("-", "_");
@@ -272,8 +289,6 @@ public class ActivityServiceImpl implements ActivityService {
 
                 String aiActivityType = switch (actType) {
                         case MCQ -> "MCQ";
-                        case QUIZ -> "Quiz";
-                        case TIMED_QUIZ -> "TimedQuiz";
                         case TRUE_FALSE -> "TRUE_FALSE";
                         case FILL_BLANK -> "FillInTheBlanks";
                         case MATCHING -> "Matching";
@@ -281,8 +296,6 @@ public class ActivityServiceImpl implements ActivityService {
                         case DRAG_DROP -> "DragDrop";
                         case POLL -> "Poll";
                         case SHORT_ANSWER -> "ShortAnswer";
-                        case ESSAY -> "StructuredEssay";
-                        case CHALLENGE_QUIZ -> "ChallengeQuiz";
                         case HOTSPOT -> "Hotspot";
                         case PROBLEM_SOLVING -> "ProblemSolving";
                         case APPLICATION_BASED -> "ApplicationBased";
@@ -411,11 +424,8 @@ public class ActivityServiceImpl implements ActivityService {
                                                                 case HOTSPOT -> "Select the correct region on the diagram.";
                                                                 case SHORT_ANSWER -> "Type your concise answer below.";
                                                                 case PROBLEM_SOLVING -> "Solve the exercise and provide your answer.";
-                                                                case ESSAY -> "Read the passage and write your structured response.";
-                                                                case CHALLENGE_QUIZ -> "Type your answer for this challenge.";
                                                                 case APPLICATION_BASED -> "Read the scenario and apply your knowledge.";
                                                                 case POLL -> "Select your choice.";
-                                                                case TIMED_QUIZ -> "Select the correct answer before time expires.";
                                                                 default -> "Choose the correct answer.";
                                                         };
 
@@ -549,7 +559,7 @@ public class ActivityServiceImpl implements ActivityService {
                                                         String passage = qMap.get("passage") != null ? qMap.get("passage").toString() : null;
                                                         Integer timeLimitSeconds = qMap.get("timeLimitSeconds") != null
                                                                         ? Integer.valueOf(qMap.get("timeLimitSeconds").toString())
-                                                                        : (actType == ActivityType.TIMED_QUIZ ? 20 : null);
+                                                                        : null;
 
                                                         String feedbackText = qMap.get("feedback") != null ? qMap.get("feedback").toString() : null;
                                                         String expectedExplanation = qMap.get("expectedAnswer") != null ? qMap.get("expectedAnswer").toString() : null;
@@ -575,13 +585,10 @@ public class ActivityServiceImpl implements ActivityService {
                                                                                 case SORTING -> "twemoji:card-file-box";
                                                                                 case DRAG_DROP -> "twemoji:puzzle-piece";
                                                                                 case HOTSPOT -> "twemoji:magnifying-glass-tilted-right";
-                                                                                case ESSAY -> "twemoji:open-book";
                                                                                 case SHORT_ANSWER -> "twemoji:thinking-face";
                                                                                 case PROBLEM_SOLVING -> "twemoji:abacus";
                                                                                 case APPLICATION_BASED -> "twemoji:light-bulb";
                                                                                 case POLL -> "twemoji:bar-chart";
-                                                                                case TIMED_QUIZ -> "twemoji:stopwatch";
-                                                                                case CHALLENGE_QUIZ -> "twemoji:trophy";
                                                                                 default -> "twemoji:sparkles";
                                                                         };
 
@@ -632,7 +639,6 @@ public class ActivityServiceImpl implements ActivityService {
 
                 String typeLabel = switch (actType) {
                         case MCQ -> "MCQ";
-                        case QUIZ -> "Quiz";
                         case TRUE_FALSE -> "True / False";
                         case FILL_BLANK -> "Fill in the Blanks";
                         case MATCHING -> "Match the Following";
@@ -640,12 +646,9 @@ public class ActivityServiceImpl implements ActivityService {
                         case DRAG_DROP -> "Drag & Drop Order";
                         case POLL -> "Classroom Poll";
                         case SHORT_ANSWER -> "Short Answer";
-                        case ESSAY -> "Structured Essay";
                         case HOTSPOT -> "Hotspot Visual";
                         case PROBLEM_SOLVING -> "Problem Solving";
                         case APPLICATION_BASED -> "Application Scenario";
-                        case TIMED_QUIZ -> "Timed Quiz";
-                        case CHALLENGE_QUIZ -> "Challenge Quiz";
                 };
 
                 ActivityGenerationResponse response = ActivityGenerationResponse.builder()
@@ -655,7 +658,7 @@ public class ActivityServiceImpl implements ActivityService {
                                 .activityType(actType)
                                 .difficulty(diffLevel)
                                 .gradeLevel(resolvedGrade)
-                                .timeLimitMinutes(actType == ActivityType.TIMED_QUIZ ? 10 : null)
+                                .timeLimitMinutes(null)
                                 .totalMarks(totalMarks)
                                 .questions(questions)
                                 .build();
@@ -790,10 +793,8 @@ public class ActivityServiceImpl implements ActivityService {
                                         }
                                 }
 
-                                if (activity.getActivityType() == ActivityType.ESSAY
-                                                || activity.getActivityType() == ActivityType.SHORT_ANSWER
-                                                || activity.getActivityType() == ActivityType.PROBLEM_SOLVING
-                                                || activity.getActivityType() == ActivityType.CHALLENGE_QUIZ) {
+                                if (activity.getActivityType() == ActivityType.SHORT_ANSWER
+                                                || activity.getActivityType() == ActivityType.PROBLEM_SOLVING) {
                                         question.setEssay(Essay.builder()
                                                         .question(question)
                                                         .gradingRubric(truncate(qr.getCorrectAnswer(), 1000))
@@ -879,7 +880,7 @@ public class ActivityServiceImpl implements ActivityService {
                                                         .incorrectFeedback("Review the definitions and try matching the pairs again.")
                                                         .build());
                                 }
-                                case SHORT_ANSWER, CHALLENGE_QUIZ, PROBLEM_SOLVING -> {
+                                case SHORT_ANSWER, PROBLEM_SOLVING -> {
                                         String answer = topic + " is a key concept in " + subject + ".";
                                         List<String> steps = actType == ActivityType.PROBLEM_SOLVING
                                                         ? List.of(
@@ -893,30 +894,13 @@ public class ActivityServiceImpl implements ActivityService {
                                                         .points(2)
                                                         .displayOrder(i)
                                                         .activityType(actType.name())
-                                                        .icon(actType == ActivityType.CHALLENGE_QUIZ ? "twemoji:trophy" : (actType == ActivityType.PROBLEM_SOLVING ? "twemoji:abacus" : "twemoji:thinking-face"))
+                                                        .icon(actType == ActivityType.PROBLEM_SOLVING ? "twemoji:abacus" : "twemoji:thinking-face")
                                                         .correctAnswer(answer)
                                                         .keywords(List.of(topic.toLowerCase(), subject.toLowerCase()))
                                                         .solutionSteps(steps)
                                                         .options(List.of())
                                                         .correctFeedback("Superb answer!")
                                                         .incorrectFeedback("Expected key idea: \"" + answer + "\".")
-                                                        .build());
-                                }
-                                case ESSAY -> {
-                                        String passage = String.format("%s is an essential topic in %s. It introduces important definitions, examples, and practical mechanisms that students observe in everyday life.", topic, subject);
-                                        list.add(QuestionResponse.builder()
-                                                        .questionText(String.format("Based on the passage, why is %s important in %s? Explain in 2-3 sentences.", topic, subject))
-                                                        .instruction("Read the passage and write your structured response.")
-                                                        .points(2)
-                                                        .displayOrder(i)
-                                                        .activityType("ESSAY")
-                                                        .icon("twemoji:open-book")
-                                                        .passage(passage)
-                                                        .correctAnswer(passage)
-                                                        .keywords(List.of(topic.toLowerCase(), subject.toLowerCase()))
-                                                        .options(List.of())
-                                                        .correctFeedback("Wonderful structured essay response!")
-                                                        .incorrectFeedback("Try adding more details from the passage.")
                                                         .build());
                                 }
                                 case APPLICATION_BASED -> {
@@ -1022,26 +1006,6 @@ public class ActivityServiceImpl implements ActivityService {
                                                         .regions(regions)
                                                         .correctFeedback("Spot on! You selected the Main " + topic + " Zone!")
                                                         .incorrectFeedback("Look closely at the labelled zones and select Main " + topic + " Zone.")
-                                                        .build());
-                                }
-                                case TIMED_QUIZ -> {
-                                        String coreAnswer = "Core Principle of " + topic + " (#" + i + ")";
-                                        list.add(QuestionResponse.builder()
-                                                        .questionText(String.format("Fast Challenge: Which option best describes %s in %s?", topic, subject))
-                                                        .instruction("Answer before the timer expires!")
-                                                        .points(2)
-                                                        .displayOrder(i)
-                                                        .activityType("TIMED_QUIZ")
-                                                        .timeLimitSeconds(20)
-                                                        .icon("twemoji:stopwatch")
-                                                        .correctAnswer(coreAnswer)
-                                                        .options(List.of(
-                                                                        OptionResponse.builder().optionText(coreAnswer).displayOrder(1).correct(true).build(),
-                                                                        OptionResponse.builder().optionText("Secondary external factor").displayOrder(2).correct(false).build(),
-                                                                        OptionResponse.builder().optionText("Opposing unrelated element").displayOrder(3).correct(false).build(),
-                                                                        OptionResponse.builder().optionText("Irrelevant attribute").displayOrder(4).correct(false).build()))
-                                                        .correctFeedback("Speedy and accurate!")
-                                                        .incorrectFeedback("The correct answer was \"" + coreAnswer + "\".")
                                                         .build());
                                 }
                                 default -> {
@@ -1202,14 +1166,12 @@ public class ActivityServiceImpl implements ActivityService {
         public ActivityCreateResponse createActivity(ActivityCreateRequest request) {
 
                 Integer timeLimit = request.timeLimitMinutes();
-                if (request.activityType() == ActivityType.TIMED_QUIZ && timeLimit == null) {
-                        timeLimit = 10;
-                }
 
                 Activity activity = Activity.builder()
                                 .moduleId(request.moduleId())
                                 .gradeLevel(request.gradeLevel())
                                 .displayOrder(request.displayOrder())
+                                .stageNumber(resolveStageNumber(request.stageNumber(), request.title(), request.description()))
                                 .title(request.title())
                                 .description(request.description())
                                 .activityType(request.activityType())
@@ -1351,7 +1313,7 @@ public class ActivityServiceImpl implements ActivityService {
 
         @Override
         public List<ActivityListResponse> getAllActivities(Long moduleId) {
-                String cacheKey = (moduleId != null) ? "activity:v2:module:" + moduleId : "activity:v2:all";
+                String cacheKey = (moduleId != null) ? "activity:v3:module:" + moduleId : "activity:v3:all";
                 String cached = redisCacheService.get(cacheKey);
                 if (cached != null) {
                         try {
@@ -1374,6 +1336,7 @@ public class ActivityServiceImpl implements ActivityService {
                                                 activity.getModuleId(),
                                                 activity.getGradeLevel(),
                                                 activity.getDisplayOrder(),
+                                                resolveStageNumber(activity.getStageNumber(), activity.getTitle(), activity.getDescription()),
                                                 activity.getTitle(),
                                                 activity.getDescription(),
                                                 activity.getActivityType(),
@@ -1412,7 +1375,7 @@ public class ActivityServiceImpl implements ActivityService {
         @Override
         @Transactional(readOnly = true)
         public ActivityDetailResponse getActivityById(Long activityId) {
-                String cacheKey = "activity:v2:id:" + activityId;
+                String cacheKey = "activity:v3:id:" + activityId;
                 String cached = redisCacheService.get(cacheKey);
                 if (cached != null) {
                         try {
@@ -1527,6 +1490,7 @@ public class ActivityServiceImpl implements ActivityService {
                                 activity.getModuleId(),
                                 activity.getGradeLevel(),
                                 activity.getDisplayOrder(),
+                                resolveStageNumber(activity.getStageNumber(), activity.getTitle(), activity.getDescription()),
                                 activity.getTitle(),
                                 activity.getDescription(),
                                 activity.getActivityType(),
@@ -1559,13 +1523,12 @@ public class ActivityServiceImpl implements ActivityService {
                 activity.setModuleId(request.moduleId());
                 activity.setGradeLevel(request.gradeLevel());
                 activity.setDisplayOrder(request.displayOrder());
+                activity.setStageNumber(resolveStageNumber(request.stageNumber(), request.title(), request.description()));
                 activity.setTitle(request.title());
                 activity.setDescription(request.description());
                 activity.setActivityType(request.activityType());
                 activity.setDifficulty(request.difficulty());
-                activity.setTimeLimitMinutes(request.activityType() == ActivityType.TIMED_QUIZ && request.timeLimitMinutes() == null
-                                ? 10
-                                : request.timeLimitMinutes());
+                activity.setTimeLimitMinutes(request.timeLimitMinutes());
                 activity.setStatus(request.status());
                 if (request.createdByRole() != null && !request.createdByRole().isBlank()) {
                         activity.setCreatedByRole(normalizeCreatedByRole(request.createdByRole(), "CONTENT_CREATOR"));
@@ -1698,7 +1661,7 @@ public class ActivityServiceImpl implements ActivityService {
                                         throw new IllegalArgumentException("HOTSPOT activity requires hotspotRegions");
                                 }
                         }
-                        case ESSAY, SHORT_ANSWER, CHALLENGE_QUIZ -> {
+                        case SHORT_ANSWER -> {
                                 if (hasEssay) {
                                         validateEssay(request.essay());
                                 } else if (!hasOptions && !hasFillBlanks) {
@@ -1710,7 +1673,7 @@ public class ActivityServiceImpl implements ActivityService {
                                         throw new IllegalArgumentException("TRUE_FALSE requires exactly two options");
                                 }
                         }
-                        case MCQ, QUIZ, TIMED_QUIZ -> {
+                        case MCQ -> {
                                 if (!hasOptions || request.options().size() < 2) {
                                         throw new IllegalArgumentException(activityType + " requires at least two options");
                                 }
@@ -1816,16 +1779,20 @@ public class ActivityServiceImpl implements ActivityService {
         private void evictActivityCaches(Long moduleId, Long activityId) {
                 redisCacheService.delete("activity:all");
                 redisCacheService.delete("activity:v2:all");
+                redisCacheService.delete("activity:v3:all");
                 if (activityId != null) {
                         redisCacheService.delete("activity:id:" + activityId);
                         redisCacheService.delete("activity:v2:id:" + activityId);
+                        redisCacheService.delete("activity:v3:id:" + activityId);
                 }
                 if (moduleId != null) {
                         redisCacheService.delete("activity:module:" + moduleId);
                         redisCacheService.delete("activity:v2:module:" + moduleId);
+                        redisCacheService.delete("activity:v3:module:" + moduleId);
                 }
                 redisCacheService.deletePattern("activity:module:*");
                 redisCacheService.deletePattern("activity:v2:module:*");
+                redisCacheService.deletePattern("activity:v3:module:*");
         }
 
 }
